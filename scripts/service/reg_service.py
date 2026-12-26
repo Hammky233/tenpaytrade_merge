@@ -33,7 +33,7 @@ def run_reg_process(source: str, output: str, timestamp: str = "",
     Returns:
         dict 包含处理结果统计，或无文件时返回 None
     """
-    from core.reg_reader import read_tenpay_reg_info
+    from core.reg_reader import read_tenpay_reg_infos
     from core.reg_processor import process_reg_data, build_person_info
     from core.writer import write_reg_excel
     from utils.paths import find_files_by_name
@@ -70,11 +70,11 @@ def run_reg_process(source: str, output: str, timestamp: str = "",
             rel_path = filepath
 
         try:
-            result = read_tenpay_reg_info(filepath)
-            if result is None:
+            file_records = read_tenpay_reg_infos(filepath)
+            if not file_records:
                 skipped += 1
             else:
-                records.append(result)
+                records.extend(file_records)
                 success += 1
         except Exception as e:
             fail += 1

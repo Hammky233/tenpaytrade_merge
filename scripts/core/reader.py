@@ -37,9 +37,9 @@ def read_tenpay_trades(filepath: str) -> pd.DataFrame | None:
         logger.warning(f"文件为空: {filepath}")
         return None
 
-    # 解析表头（第一行）
-    header_line = content[0].strip()
-    if not header_line:
+    # 解析表头。只删除换行符，保留行首或行尾制表符代表的空列位置。
+    header_line = content[0].lstrip('\ufeff').rstrip('\r\n')
+    if not header_line.strip():
         logger.warning(f"表头行为空: {filepath}")
         return None
 
@@ -49,14 +49,20 @@ def read_tenpay_trades(filepath: str) -> pd.DataFrame | None:
     # 解析数据行
     data_rows = []
     for i, line in enumerate(content[1:], 1):
-        line = line.strip()
-        if not line:
+        raw_line = line.rstrip('\r\n')
+        if not raw_line.strip():
             continue
 
-        parts = line.split('\t')
+        parts = raw_line.split('\t')
+
+        # 财付通备注中偶有独立换行残片。这类行不含任何制表符，无法安全关联到
+        # 一笔交易，跳过并保留常见的“末尾字段缺失”补齐规则。
+        if expected_cols > 1 and len(parts) == 1:
+            logger.warning(f"跳过字段不足的交易行（无制表符）: {filepath} 第 {i + 1} 行")
+            continue
 
         # 跳过重复的表头行
-        if len(parts) == len(header) and parts == header:
+        if len(parts) == len(header) and [part.strip() for part in parts] == header:
             continue
 
         # 标准化列数（溢出合并、不足补齐）

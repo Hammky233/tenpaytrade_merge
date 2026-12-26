@@ -22,7 +22,7 @@ import argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils.logger import setup_logger
-from core.reg_reader import read_tenpay_reg_info
+from core.reg_reader import read_tenpay_reg_infos
 from core.reg_processor import process_reg_data, build_person_info
 from core.writer import write_reg_excel
 from version import VERSION, AUTHOR
@@ -108,20 +108,17 @@ def main():
             rel_path = filepath
 
         try:
-            result = read_tenpay_reg_info(filepath)
-            if result is None:
+            file_records = read_tenpay_reg_infos(filepath)
+            if not file_records:
                 skipped += 1
                 logger.warning(f"[{i}/{len(files)}] 跳过: {rel_path}")
             else:
-                records.append(result)
+                records.extend(file_records)
                 success += 1
-                status = result["primary"].get("账户状态", "?")
-                name = result["primary"].get("注册姓名", "?")
-                account = result["primary"].get("账号", "?")
-                changes = len(result.get("changes", []))
+                changes = sum(len(record.get("changes", [])) for record in file_records)
                 logger.info(
-                    f"[{i}/{len(files)}] {status}\t{account}\t{name}"
-                    + (f"\t变更={changes}" if changes else "")
+                    f"[{i}/{len(files)}] 已解析 {len(file_records)} 个账号"
+                    + (f"，变更记录={changes}" if changes else "")
                 )
         except Exception as e:
             fail += 1

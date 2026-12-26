@@ -40,6 +40,7 @@ class Api:
 
     def __init__(self):
         self._pipeline: TenpayPipeline | None = None
+        self._progress: ProgressInfo | None = None
         self._thread: threading.Thread | None = None
         self._api_key: str = ""  # 仅内存存储，GUI 关闭即清空
 
@@ -105,7 +106,8 @@ class Api:
 
     def start_batch_process(self, source: str, output: str, output_name: str = "Tenpay_merge.xlsx",
                             process_reg: bool = False, timestamp: str = "",
-                            enable_location: bool = False, api_key: str = "") -> str:
+                            enable_location: bool = False, api_key: str = "",
+                            process_mode: str = "") -> str:
         """
         启动单批次处理（后台线程），返回 "started" 或错误信息
 
@@ -113,10 +115,11 @@ class Api:
             source: 数据源文件夹
             output: 输出文件夹
             output_name: 交易流水输出文件名
-            process_reg: 是否同时清洗注册信息（TenpayRegInfo.txt）
+            process_reg: 兼容旧调用，是否同时清洗注册信息（TenpayRegInfo.txt）
             timestamp: 时间戳（MMDD_HHmm 格式），用于文件名后缀
             enable_location: 是否启用 AI 地点识别
             api_key: DeepSeek API Key（仅内存保存，不持久化）
+            process_mode: 清洗模式，可为 trades、trades_and_reg、reg_only
         """
         if self._thread and self._thread.is_alive():
             return "已有任务正在运行"
@@ -125,8 +128,54 @@ class Api:
         if not output:
             return "请先选择输出文件夹"
 
-        # 时间戳已由前端拼入 output_name，此处不再重复追加
-        # （timestamp 参数仅用于注册信息输出文件名）
+        # 省略模式参数时保持旧接口语义，便于已打包前端或外部脚本继续调用。
+        if not process_mode:
+            process_mode = "trades_and_reg" if process_reg else "trades"
+        valid_modes = {"trades", "trades_and_reg", "reg_only"}
+        if process_mode not in valid_modes:
+            return "不支持的清洗模式"
+
+        # 时间戳已由前端拼入 output_name，此处不再重复追加。
+        # timestamp 只用于注册信息输出文件名。
+        if process_mode == "reg_only":
+            # 独立注册模式不创建交易流水管道，避免扫描 TenpayTrades.txt。
+            self._pipeline = None
+            progress = ProgressInfo()
+            self._progress = progress
+
+            def _run_reg_only():
+                import traceback
+
+                progress.status = "running"
+                progress.add_log("📋 已选择仅清洗注册信息，不扫描交易流水")
+                try:
+                    reg_result = run_reg_process(
+                        source, output, timestamp,
+                        progress_callback=progress.add_log,
+                    )
+                    if not reg_result:
+                        progress.status = "error"
+                        progress.add_log("❌ 未找到可输出的 TenpayRegInfo.txt 注册信息")
+                        return
+
+                    self._sync_reg_progress(progress, reg_result)
+                    if not reg_result.get("output"):
+                        progress.status = "error"
+                        progress.add_log("❌ 注册信息未生成输出文件")
+                        return
+
+                    progress.result = self._build_reg_result(reg_result, process_mode)
+                    progress.status = "done"
+                except Exception as e:
+                    progress.status = "error"
+                    progress.add_log(f"❌ 注册信息清洗异常: {e}")
+                    for line in traceback.format_exc().splitlines():
+                        if line.strip():
+                            progress.add_log(f"   {line.strip()}")
+
+            self._thread = threading.Thread(target=_run_reg_only, daemon=True)
+            self._thread.start()
+            return "started"
 
         self._pipeline = TenpayPipeline(
             source_dir=source,
@@ -134,56 +183,81 @@ class Api:
             output_name=output_name,
             api_key=api_key if enable_location else None,
         )
+        self._progress = self._pipeline.progress
 
         def _run():
-            # ── 交易流水清洗 ──
+            progress = self._pipeline.progress
             try:
                 self._pipeline.run()
             except Exception as e:
                 import traceback
-                self._pipeline.progress.status = "error"
-                self._pipeline.progress.add_log(f"❌ 处理异常: {e}")
+                progress.status = "error"
+                progress.add_log(f"❌ 处理异常: {e}")
                 for line in traceback.format_exc().splitlines():
                     if line.strip():
-                        self._pipeline.progress.add_log(f"   {line.strip()}")
+                        progress.add_log(f"   {line.strip()}")
 
-            # ── 注册信息清洗（可选）──
-            if process_reg and self._pipeline.progress.status != "error":
+            # 交易加注册模式保持原有先交易、后注册的顺序。
+            if process_mode == "trades_and_reg" and progress.status != "error":
                 try:
-                    # 前端在 status="done" 时停止轮询，必须保持 running 状态
-                    self._pipeline.progress.status = "running"
+                    # 前端在 status="done" 时停止轮询，必须保持 running 状态。
+                    progress.status = "running"
                     reg_result = run_reg_process(
                         source, output, timestamp,
-                        progress_callback=lambda msg: self._pipeline.progress.add_log(msg),
+                        progress_callback=progress.add_log,
                     )
-                    if reg_result:
-                        p = self._pipeline.progress
-                        p.result["reg_output"] = reg_result["output"]
-                        p.result["reg_basic_rows"] = reg_result["basic_rows"]
-                        p.result["reg_changes_rows"] = reg_result["changes_rows"]
-                        p.result["reg_person_rows"] = reg_result["person_rows"]
-                        p.result["reg_files"] = reg_result["files"]
-                        p.result["reg_success"] = reg_result["success"]
-                        p.result["reg_fail"] = reg_result["fail"]
-                        p.result["reg_elapsed"] = reg_result["elapsed"]
+                    if reg_result and reg_result.get("output"):
+                        progress.result.update(self._build_reg_result(reg_result, process_mode))
+                    else:
+                        progress.add_log("⚠️ 未找到可输出的 TenpayRegInfo.txt 注册信息，已跳过")
                 except Exception as e:
                     import traceback
-                    self._pipeline.progress.add_log(f"❌ 注册信息清洗异常: {e}")
+                    progress.add_log(f"❌ 注册信息清洗异常: {e}")
                     for line in traceback.format_exc().splitlines():
                         if line.strip():
-                            self._pipeline.progress.add_log(f"   {line.strip()}")
+                            progress.add_log(f"   {line.strip()}")
                 finally:
-                    # 全部完成后标记 done，前端停止轮询
-                    self._pipeline.progress.status = "done"
+                    # 交易结果已成功时，即使注册文件不存在也可正常结束并查看交易结果。
+                    progress.status = "done"
 
         self._thread = threading.Thread(target=_run, daemon=True)
         self._thread.start()
         return "started"
 
+    @staticmethod
+    def _sync_reg_progress(progress: ProgressInfo, reg_result: dict) -> None:
+        """将注册服务逐文件统计同步到独立注册任务的进度对象。"""
+        progress.total = reg_result["files"]
+        progress.current = reg_result["files"]
+        progress.success = reg_result["success"]
+        progress.fail = reg_result["fail"]
+        progress.skipped = reg_result["skipped"]
+
+    @staticmethod
+    def _build_reg_result(reg_result: dict, process_mode: str) -> dict:
+        """将注册服务结果转换为前端统一使用的结果字段。"""
+        return {
+            "mode": process_mode,
+            "reg_output": reg_result["output"],
+            "reg_basic_rows": reg_result["basic_rows"],
+            "reg_changes_rows": reg_result["changes_rows"],
+            "reg_person_rows": reg_result["person_rows"],
+            "reg_files": reg_result["files"],
+            "reg_success": reg_result["success"],
+            "reg_fail": reg_result["fail"],
+            "reg_skipped": reg_result["skipped"],
+            "reg_elapsed": reg_result["elapsed"],
+        }
+
     def get_batch_status(self) -> dict:
         """获取单批次处理进度"""
-        if self._pipeline:
-            return self._pipeline.progress.to_dict()
+        if self._progress:
+            status = self._progress.to_dict()
+            # 联合模式中交易管道先写入 done，随后同一后台线程继续清洗注册信息。
+            # 在线程结束前对前端保持 running，避免轮询在两段任务之间提前停止。
+            if self._thread and self._thread.is_alive() and status["status"] == "done":
+                status["status"] = "running"
+            return status
         return {"status": "idle", "logs": []}
 
     def start_merge_process(self, input_files_str: str, output: str,
@@ -209,6 +283,7 @@ class Api:
             output_dir=os.path.dirname(output) or ".",
             output_name=os.path.basename(output),
         )
+        self._progress = self._pipeline.progress
         self._pipeline.progress.total = len(files)
 
         def _run():
@@ -326,8 +401,8 @@ class Api:
 
     def stop_process(self) -> str:
         """停止当前任务（仅标记，线程会自然结束）"""
-        if self._pipeline:
-            self._pipeline.progress.status = "idle"
+        if self._progress:
+            self._progress.status = "idle"
             return "stopped"
         return "no task running"
 

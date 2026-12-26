@@ -51,8 +51,11 @@ def _classify_change_type(primary: dict, change: dict) -> str:
     - 状态=正常 + 注销区有数据 → "身份信息变更"
     - 其他 → "未知变更"
     """
+    # 新平表的注销状态写在历史行本身，优先使用该状态。旧格式的注销区通常
+    # 没有状态列，仍沿用主记录状态判断。
+    change_status = change.get('账户状态', '').strip()
     status = primary.get('账户状态', '').strip()
-    if status == '已注销':
+    if change_status in {'注销', '已注销'} or status in {'注销', '已注销'}:
         return '账户注销'
     elif status == '正常':
         return '身份信息变更'

@@ -84,3 +84,65 @@ def test_read_file_with_only_blank_lines(tmp_path):
 
     df = read_tenpay_trades(filepath)
     assert df is None, "仅表头+空行的文件应返回 None"
+
+
+def test_read_preserves_leading_empty_columns_and_missing_tail(tmp_path):
+    """行首空列不可左移，普通末尾字段缺失仍按原规则补齐。"""
+    from core.reader import read_tenpay_trades
+
+    headers = ["保留空列", "交易时间", "交易用途类型", "借贷类型", "交易金额(分)"]
+    lines = [
+        "\t".join(headers),
+        "\t2026/4/2 14:30:00\t消费\t出\t5000",
+        "\t2026/4/3 09:00:00\t消费",
+    ]
+    filepath = _write_trades_file(str(tmp_path), "TenpayTrades.txt", lines)
+
+    df = read_tenpay_trades(filepath)
+    assert df is not None
+    assert len(df) == 2
+    assert df.iloc[0]["保留空列"] == ""
+    assert df.iloc[0]["交易时间"] == "2026/4/2 14:30:00"
+    assert df.iloc[1]["借贷类型"] == ""
+    assert df.iloc[1]["交易金额(分)"] == ""
+
+
+def test_read_skips_unseparable_residual_line(tmp_path, caplog):
+    """不含制表符的残行无法安全关联交易，应跳过并保留告警。"""
+    from core.reader import read_tenpay_trades
+
+    filepath = _write_trades_file(
+        str(tmp_path),
+        "TenpayTrades.txt",
+        [_SAMPLE_HEADER, _SAMPLE_ROWS[0], "备注残片"],
+    )
+
+    df = read_tenpay_trades(filepath)
+    assert df is not None
+    assert len(df) == 1
+    assert any("无制表符" in record.message for record in caplog.records)
+
+
+def test_reordered_trade_headers_use_standard_time_after_cleaning(tmp_path):
+    """列重排和未知列不能让“对手方接收时间”替代交易时间。"""
+    from core.processor import process_dataframe
+    from core.reader import read_tenpay_trades
+
+    headers = [
+        "对手方接收时间", "未知字段", "交易金额(分)", "借贷类型", "交易用途类型",
+        "用户ID", "交易单号", "大单号", "交易时间", "对手方ID",
+    ]
+    values = [
+        "2026/4/9 22:00:00", "不参与处理", "5000", "出", "消费", "U001", "T001",
+        "B001", "2026/4/2 14:30:00", "P001",
+    ]
+    filepath = _write_trades_file(str(tmp_path), "TenpayTrades.txt", ["\t".join(headers), "\t".join(values)])
+
+    raw_df = read_tenpay_trades(filepath)
+    result = process_dataframe(raw_df)
+    assert result is not None
+    assert result.iloc[0]["日期"] == "2026/4/2"
+    assert result.iloc[0]["时间"] == "14:30:00"
+    assert result.iloc[0]["交易金额(元)"] == 50
+    assert result.iloc[0]["出账金额"] == 50
+    assert result.iloc[0]["进账金额"] == 0

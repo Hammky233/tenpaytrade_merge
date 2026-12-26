@@ -97,3 +97,26 @@ class TestRunRegProcess:
         expected_name = f"TenpayRegInfo_merge_0601_1430.xlsx"
         expected_path = os.path.join(str(tmp_path), expected_name)
         assert os.path.isfile(expected_path), f"应生成带时间戳的文件: {expected_path}"
+
+    def test_new_multi_account_file_contributes_all_accounts(self, tmp_path):
+        """新平表一个文件有多个支付账号时，服务层不能只保留首条。"""
+        from service.reg_service import run_reg_process
+
+        header = (
+            "账户状态\t支付账号\t姓名\t证件号\t联系方式\t注册时间\t注销时间\t"
+            "银行卡所属银行名称\t银行卡卡号\t银行卡认证状态"
+        )
+        rows = [
+            "正常\tpay-001\t测试甲\tID-001\tPHONE-001\t2020-01-01\t\t测试银行\tcard-001\t已认证",
+            "注销\tpay-002\t测试乙\tID-002\tPHONE-002\t2021-01-01\t2024-02-03\t测试银行\tcard-002\t已认证",
+        ]
+        batch_dir = tmp_path / "batch1"
+        _write_reg_file(str(batch_dir), "TenpayRegInfo.txt", [header] + rows)
+
+        result = run_reg_process(str(tmp_path), str(tmp_path))
+
+        assert result is not None
+        assert result["files"] == 1
+        assert result["success"] == 1
+        assert result["basic_rows"] == 2
+        assert result["changes_rows"] == 1

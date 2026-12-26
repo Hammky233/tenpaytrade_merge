@@ -6,6 +6,14 @@
 """
 
 
+def _normalize_for_exact_match(value) -> str:
+    """去除列名中的常见格式字符，用于优先识别标准列名。"""
+    return ''.join(
+        char for char in str(value).strip()
+        if not char.isspace() and char not in '()（）'
+    )
+
+
 def find_column(columns, keywords):
     """
     精准匹配列名：必须同时包含所有关键词。
@@ -18,11 +26,20 @@ def find_column(columns, keywords):
     Returns:
         匹配到的列名（str）或 None
     """
-    for col in columns:
+    target = _normalize_for_exact_match(''.join(keywords))
+    matches = []
+    for index, col in enumerate(columns):
         col_str = str(col)
         if all(k in col_str for k in keywords):
-            return col_str
-    return None
+            normalized = _normalize_for_exact_match(col_str)
+            # “时间”应优先命中派生的“时间”列，而不是“对手方接收时间”等。
+            # 同样适用于重排列后的日期和标准业务列。
+            rank = 0 if normalized == target else 1
+            matches.append((rank, len(normalized), index, col_str))
+
+    if not matches:
+        return None
+    return min(matches)[3]
 
 
 def find_columns_containing(columns, keywords):

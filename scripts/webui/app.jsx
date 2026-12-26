@@ -198,7 +198,7 @@ function BatchTab() {
     const [source, setSource] = useState("");
     const [output, setOutput] = useState("");
     const [outputName, setOutputName] = useState(`Tenpay_merge_${initTs}.xlsx`);
-    const [processReg, setProcessReg] = useState(true);
+    const [processMode, setProcessMode] = useState("trades_and_reg");
     const [enableLocation, setEnableLocation] = useState(false);
     const [apiKey, setApiKey] = useState("");
     const [status, setStatus] = useState({ status: "idle", logs: [] });
@@ -230,19 +230,27 @@ function BatchTab() {
 
     const handleStart = async () => {
         if (!source || !output) return;
+        const includesTrades = processMode !== "reg_only";
+        const includesReg = processMode !== "trades";
         // 刷新时间戳 MMDD_HHmm（以点击按钮时刻为准）
         const now = new Date();
         const newTs = `${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
         setTs(newTs);
 
-        // 更新输入框显示带时间戳的最终文件名（先去除已有的时间戳后缀，避免重复）
-        const cleanBase = outputName.replace(/\.xlsx$/i, '').replace(/_\d{4}_\d{4}$/, '');
-        const finalName = `${cleanBase}_${newTs}.xlsx`;
-        setOutputName(finalName);
+        // 仅注册模式不会生成交易流水 Excel，也不改动交易文件名输入框。
+        let finalName = outputName;
+        if (includesTrades) {
+            const cleanBase = outputName.replace(/\.xlsx$/i, '').replace(/_\d{4}_\d{4}$/, '');
+            finalName = `${cleanBase}_${newTs}.xlsx`;
+            setOutputName(finalName);
+        }
 
         setStatus({ status: "running", total: 0, current: 0, success: 0, fail: 0, skipped: 0, logs: [], result: {} });
         setRunning(true);
-        const result = await callApi('start_batch_process', source, output, finalName, processReg, newTs, enableLocation, apiKey);
+        const result = await callApi(
+            'start_batch_process', source, output, finalName, includesReg, newTs,
+            includesTrades && enableLocation, includesTrades ? apiKey : "", processMode,
+        );
         if (result !== "started") {
             setStatus(s => ({ ...s, status: "error", logs: [...s.logs, `❌ ${result}`] }));
             setRunning(false);
@@ -252,6 +260,8 @@ function BatchTab() {
     const total = status.total || 0;
     const done = status.current || 0;
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    const isRegOnly = processMode === "reg_only";
+    const includesTrades = !isRegOnly;
 
     return (
         <div>
@@ -269,27 +279,45 @@ function BatchTab() {
                     <button className="btn btn-secondary" onClick={handleSelectOutput} disabled={running}>选择</button>
                 </div>
                 <div className="form-row">
-                    <span className="form-label">输出文件名</span>
-                    <input
-                        className="form-input"
-                        value={outputName}
-                        onChange={e => setOutputName(e.target.value)}
-                        disabled={running}
-                        placeholder="Tenpay_merge.xlsx"
-                    />
+                    <span className="form-label">清洗内容</span>
+                    <div style={{display: "flex", flexDirection: "column", gap: 6, paddingTop: 4}}>
+                        <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", userSelect: "none"}}>
+                            <input type="radio" name="processMode" value="trades_and_reg"
+                                   checked={processMode === "trades_and_reg"}
+                                   onChange={e => setProcessMode(e.target.value)} disabled={running} />
+                            <span style={{fontSize: 13}}>清洗交易流水和注册信息（默认）</span>
+                        </label>
+                        <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", userSelect: "none"}}>
+                            <input type="radio" name="processMode" value="trades"
+                                   checked={processMode === "trades"}
+                                   onChange={e => setProcessMode(e.target.value)} disabled={running} />
+                            <span style={{fontSize: 13}}>仅清洗交易流水</span>
+                        </label>
+                        <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", userSelect: "none"}}>
+                            <input type="radio" name="processMode" value="reg_only"
+                                   checked={processMode === "reg_only"}
+                                   onChange={e => setProcessMode(e.target.value)} disabled={running} />
+                            <span style={{fontSize: 13}}>仅清洗注册信息 → <code style={{fontSize: 12}}>TenpayRegInfo_merge_{ts}.xlsx</code></span>
+                        </label>
+                    </div>
                 </div>
-                <div className="form-row">
-                    <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", userSelect: "none"}}>
+                {includesTrades ? (
+                    <div className="form-row">
+                        <span className="form-label">输出文件名</span>
                         <input
-                            type="checkbox"
-                            checked={processReg}
-                            onChange={e => setProcessReg(e.target.checked)}
+                            className="form-input"
+                            value={outputName}
+                            onChange={e => setOutputName(e.target.value)}
                             disabled={running}
-                            style={{width: 16, height: 16, cursor: "pointer"}}
+                            placeholder="Tenpay_merge.xlsx"
                         />
-                        <span style={{fontSize: 13}}>同时清洗注册信息 → <code style={{fontSize: 12}}>TenpayRegInfo_merge_{ts}.xlsx</code></span>
-                    </label>
-                </div>
+                    </div>
+                ) : (
+                    <div style={{fontSize: 12, color: "var(--text-secondary)", padding: "4px 0 8px 140px"}}>
+                        将只生成注册信息 Excel，不会扫描或输出交易流水。
+                    </div>
+                )}
+                {includesTrades && (
                 <div className="form-row">
                     <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", userSelect: "none"}}>
                         <input
@@ -302,7 +330,8 @@ function BatchTab() {
                         <span style={{fontSize: 13}}>启用地点识别（AI） → 停车缴费「备注2」→「地点」</span>
                     </label>
                 </div>
-                {enableLocation && (
+                )}
+                {includesTrades && enableLocation && (
                     <div className="form-row">
                         <span className="form-label">DeepSeek API Key</span>
                         <input
@@ -321,7 +350,7 @@ function BatchTab() {
                         </a>
                     </div>
                 )}
-                {enableLocation && (
+                {includesTrades && enableLocation && (
                     <div style={{
                         fontSize: 11, color: "#b45309", lineHeight: 1.6,
                         padding: "6px 10px", background: "#fffbeb",
@@ -332,7 +361,7 @@ function BatchTab() {
                         提取结果供人工复核，不保证100%准确。
                     </div>
                 )}
-                {enableLocation && (
+                {includesTrades && enableLocation && (
                     <div style={{
                         borderTop: "1px solid var(--border)", marginTop: 16, paddingTop: 14
                     }}>
@@ -351,7 +380,7 @@ function BatchTab() {
                 <div style={{textAlign: "center", marginTop: 12}}>
                     <button className="btn btn-primary btn-lg" onClick={handleStart}
                             disabled={running || !source || !output}>
-                        {running ? "⏳ 处理中..." : "🚀 开始处理"}
+                        {running ? "⏳ 处理中..." : (isRegOnly ? "📋 开始清洗注册信息" : "🚀 开始处理")}
                     </button>
                 </div>
             </div>
@@ -374,6 +403,7 @@ function BatchTab() {
                     {status.status === "done" && status.result && (
                         <div style={{marginTop: 12}}>
                             {/* 交易流水结果 */}
+                            {status.result.output && (
                             <div style={{padding: 12, background: "#f0fdf4", borderRadius: 6, fontSize: 13, marginBottom: 8}}>
                                 <div style={{fontWeight: 600, marginBottom: 4}}>✅ 交易流水清洗完成</div>
                                 <div>输出: {status.result.output}</div>
@@ -382,6 +412,7 @@ function BatchTab() {
                                     <div>🅿️ 停车缴费: {status.result.parking_rows} 条</div>
                                 )}
                             </div>
+                            )}
                             {/* 注册信息结果（仅当有 reg 结果时显示） */}
                             {status.result.reg_files !== undefined && (
                                 <div style={{padding: 12, background: "#eff6ff", borderRadius: 6, fontSize: 13}}>
