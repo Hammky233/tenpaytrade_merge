@@ -102,6 +102,14 @@ def _normalize_int(value, default: int, min_value: int = 1) -> int:
         return default
 
 
+def _normalize_opponent_name(value) -> str | None:
+    """规范化分析用对手方名称；缺失值和纯空白名称不参与麻友识别。"""
+    if pd.isna(value):
+        return None
+    normalized = str(value).strip()
+    return normalized or None
+
+
 def _empty_result() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """返回空结果三元组。"""
     return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
@@ -184,7 +192,9 @@ def detect_mahjong_records(
     mask = mask & note1_series.isin(note1_match)
     logger.debug(f"疑似麻友 - 备注1筛选后: {mask.sum()} / {len(df)}")
 
-    opponent_series = df[col_opponent].astype(str)
+    opponent_names = df[col_opponent].map(_normalize_opponent_name)
+    mask = mask & opponent_names.notna()
+    opponent_series = opponent_names.fillna("")
     mask_natural = pd.Series(True, index=df.index)
     for kw in merchant_kw:
         mask_natural = mask_natural & ~opponent_series.str.contains(str(kw), na=False)
@@ -204,6 +214,7 @@ def detect_mahjong_records(
         return _empty_result()
 
     df_candidate = df[mask].copy()
+    df_candidate["_normalized_opponent"] = opponent_names[mask].to_numpy()
 
     date_parsed = pd.to_datetime(df_candidate[col_date], errors="coerce")
     if date_parsed.isna().any():
@@ -234,7 +245,7 @@ def detect_mahjong_records(
 
     valid_sessions: list[dict] = []
     for (user, s_date), group in df_candidate.groupby(["_user_name", "_session_date"]):
-        opponents = set(group[col_opponent].astype(str).unique())
+        opponents = set(group["_normalized_opponent"].unique())
         n_opponents = len(opponents)
         if min_opponents <= n_opponents <= max_opponents:
             valid_sessions.append({
@@ -300,7 +311,7 @@ def detect_mahjong_records(
     suspect_mask = (
         df_candidate["_session_key"].isin(suspect_sessions.keys())
         & df_candidate.apply(
-            lambda row: (str(row.get("_user_name", "")), str(row.get(col_opponent, ""))) in suspect_pairs,
+            lambda row: (str(row.get("_user_name", "")), row.get("_normalized_opponent")) in suspect_pairs,
             axis=1,
         )
     )
@@ -308,12 +319,12 @@ def detect_mahjong_records(
 
     def _lookup_day_count(row) -> int:
         user = str(row.get("_user_name", ""))
-        opp = str(row.get(col_opponent, ""))
+        opp = row.get("_normalized_opponent")
         return suspects.get((user, opp), 0)
 
     def _lookup_co_nights(row) -> int:
         user = str(row.get("_user_name", ""))
-        opp = str(row.get(col_opponent, ""))
+        opp = row.get("_normalized_opponent")
         return len(pair_co_sessions.get((user, opp), set()))
 
     suspect_tx["_对手方出现天数"] = suspect_tx.apply(_lookup_day_count, axis=1)
@@ -327,7 +338,7 @@ def detect_mahjong_records(
         suspect_tx,
         suspects,
         pair_co_sessions,
-        col_opponent,
+        "_normalized_opponent",
         col_amount,
         col_opponent_id,
     )
@@ -335,7 +346,7 @@ def detect_mahjong_records(
         suspect_tx,
         suspect_sessions,
         min_days,
-        col_opponent,
+        "_normalized_opponent",
         col_amount,
     )
 

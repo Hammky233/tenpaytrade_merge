@@ -58,7 +58,7 @@ def load_location_config(config_path: str | None = None) -> dict:
 
     from utils.config_loader import load_json_config
     return load_json_config("location_config", {
-        "model": "deepseek-v4-pro",
+        "model": "deepseek-flash",
         "max_workers": 8,
         "chunk_size": 100,
         "request_timeout": 60,

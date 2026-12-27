@@ -11,6 +11,10 @@ from utils.columns import find_column
 
 logger = logging.getLogger("TenpayMerge")
 
+
+class GroupRedPacketOutputError(RuntimeError):
+    """群红包必需工作表未能完整输出。"""
+
 # openpyxl 非法字符正则（与 openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE 一致）
 # 控制字符 \x00-\x08, \x0B-\x0C, \x0E-\x1F 在 Excel/XML 中不允许
 _ILLEGAL_CHARS_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
@@ -128,7 +132,7 @@ def _format_worksheet(
 
 
 def _write_extra_sheet(writer, df: pd.DataFrame, sheet_name: str,
-                       yellow_mask=None, log_label: str = ""):
+                       yellow_mask=None, log_label: str = "", required: bool = False):
     """将 DataFrame 写入额外工作表并应用格式（含异常保护）。"""
     if df is None or df.empty:
         return
@@ -139,6 +143,8 @@ def _write_extra_sheet(writer, df: pd.DataFrame, sheet_name: str,
         logger.info(f"{log_label}工作表已输出: {len(df)} 条记录")
     except Exception as e:
         logger.error(f"{log_label}工作表写入失败: {e}", exc_info=True)
+        if required:
+            raise GroupRedPacketOutputError(f"{log_label}工作表写入失败") from e
 
 
 def write_excel(
@@ -152,6 +158,7 @@ def write_excel(
     mahjong_circle_stats_df: pd.DataFrame | None = None,
     grp_df: pd.DataFrame | None = None,
     grp_stats_df: pd.DataFrame | None = None,
+    grp_group_stats_df: pd.DataFrame | None = None,
 ) -> str:
     """
     将 DataFrame 写入 Excel 文件，自动调整列宽。
@@ -167,6 +174,7 @@ def write_excel(
         mahjong_circle_stats_df: 可选的疑似麻友圈子统计 DataFrame，写入独立工作表「疑似麻友-圈子统计」
         grp_df: 可选的群红包交易明细 DataFrame，写入独立工作表「群红包记录」
         grp_stats_df: 可选的群红包统计 DataFrame，写入独立工作表「群红包-统计」
+        grp_group_stats_df: 可选的群组统计 DataFrame，写入独立工作表「群红包-群组统计」
 
     Returns:
         输出文件路径
@@ -182,7 +190,7 @@ def write_excel(
 
     # 清除 Excel 非法控制字符（否则 openpyxl 会抛 IllegalCharacterError）
     _sanitize_for_excel(df)
-    for extra_df in (parking_df, special_df, mahjong_df, mahjong_stats_df, mahjong_circle_stats_df, grp_df, grp_stats_df):
+    for extra_df in (parking_df, special_df, mahjong_df, mahjong_stats_df, mahjong_circle_stats_df, grp_df, grp_stats_df, grp_group_stats_df):
         if extra_df is not None and not extra_df.empty:
             _sanitize_for_excel(extra_df)
 
@@ -216,15 +224,21 @@ def write_excel(
             # 写入疑似麻友圈子统计表（独立 sheet）
             _write_extra_sheet(writer, mahjong_circle_stats_df, "疑似麻友-圈子统计", log_label="疑似麻友圈子统计")
 
-            # 写入群红包记录工作表
-            _write_extra_sheet(writer, grp_df, "群红包记录", log_label="群红包记录")
-
-            # 写入群红包统计工作表
-            _write_extra_sheet(writer, grp_stats_df, "群红包-统计", log_label="群红包统计")
+            group_red_packet_outputs = (grp_df, grp_stats_df, grp_group_stats_df)
+            if any(extra_df is not None and not extra_df.empty for extra_df in group_red_packet_outputs):
+                if any(extra_df is None or extra_df.empty for extra_df in group_red_packet_outputs):
+                    raise GroupRedPacketOutputError("群红包分析结果不完整，无法输出全部群红包工作表")
+                # 群红包统计是本次分析的必需成果，写表失败必须让整条流程进入失败状态。
+                _write_extra_sheet(writer, grp_df, "群红包记录", log_label="群红包记录", required=True)
+                _write_extra_sheet(writer, grp_stats_df, "群红包-统计", log_label="群红包统计", required=True)
+                _write_extra_sheet(writer, grp_group_stats_df, "群红包-群组统计", log_label="群红包群组统计", required=True)
 
         logger.info(f"Excel 输出完成: {output_path}")
         return result_path
 
+    except GroupRedPacketOutputError:
+        logger.error("Excel 输出失败: 群红包工作表未完整输出", exc_info=True)
+        raise
     except Exception as e:
         # 仅当「主 sheet」写入失败时才走到这里（子 sheet 错误已在上面独立处理）
         import traceback

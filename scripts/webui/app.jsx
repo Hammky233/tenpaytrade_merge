@@ -31,7 +31,7 @@ function mockApi(method, ...args) {
         case 'get_batch_status': return {
             status: "idle", total: 0, current: 0, success: 0, fail: 0, skipped: 0, logs: [], result: {}
         };
-        case 'get_version': return "4.4";
+        case 'get_version': return "4.7";
         case 'get_author': return "";
         case 'get_special_filter_config': return {
             "启用特殊日期": true,
@@ -199,6 +199,7 @@ function BatchTab() {
     const [output, setOutput] = useState("");
     const [outputName, setOutputName] = useState(`Tenpay_merge_${initTs}.xlsx`);
     const [processMode, setProcessMode] = useState("trades_and_reg");
+    const [renameFolders, setRenameFolders] = useState(false);
     const [enableLocation, setEnableLocation] = useState(false);
     const [apiKey, setApiKey] = useState("");
     const [status, setStatus] = useState({ status: "idle", logs: [] });
@@ -249,7 +250,7 @@ function BatchTab() {
         setRunning(true);
         const result = await callApi(
             'start_batch_process', source, output, finalName, includesReg, newTs,
-            includesTrades && enableLocation, includesTrades ? apiKey : "", processMode,
+            includesTrades && enableLocation, includesTrades ? apiKey : "", processMode, renameFolders,
         );
         if (result !== "started") {
             setStatus(s => ({ ...s, status: "error", logs: [...s.logs, `❌ ${result}`] }));
@@ -317,6 +318,14 @@ function BatchTab() {
                         将只生成注册信息 Excel，不会扫描或输出交易流水。
                     </div>
                 )}
+                <div className="form-row">
+                    <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13}}>
+                        <input type="checkbox" checked={renameFolders} disabled={running}
+                               onChange={e => setRenameFolders(e.target.checked)}
+                               style={{width: 16, height: 16}} />
+                        清洗成功后直接重命名原始数据文件夹（微信号｜绑定姓名｜数据类型）
+                    </label>
+                </div>
                 {includesTrades && (
                 <div className="form-row">
                     <label style={{display: "flex", alignItems: "center", gap: 8, cursor: "pointer", userSelect: "none"}}>
@@ -356,7 +365,7 @@ function BatchTab() {
                         padding: "6px 10px", background: "#fffbeb",
                         borderRadius: 4, marginTop: 4
                     }}>
-                        ⚠️ 地点识别调用 DeepSeek API（deepseek-v4-pro），会产生少量费用。
+                        ⚠️ 地点识别调用 DeepSeek API（deepseek-flash），会产生少量费用。
                         API Key 仅在本次会话内存中保存，关闭窗口后自动清除。
                         提取结果供人工复核，不保证100%准确。
                     </div>
@@ -402,6 +411,11 @@ function BatchTab() {
                     </div>
                     {status.status === "done" && status.result && (
                         <div style={{marginTop: 12}}>
+                            {status.result.rename && (
+                                <div style={{fontSize: 13, marginBottom: 8}}>
+                                    原始文件夹改名　成功 {status.result.rename.success}　跳过 {status.result.rename.skipped}　失败 {status.result.rename.fail}
+                                </div>
+                            )}
                             {/* 交易流水结果 */}
                             {status.result.output && (
                             <div style={{padding: 12, background: "#f0fdf4", borderRadius: 6, fontSize: 13, marginBottom: 8}}>
@@ -1557,7 +1571,7 @@ function MahjongConfigTab() {
 // ========== 根组件 ==========
 function App() {
     const [activeTab, setActiveTab] = useState("batch");
-    const [version, setVersion] = useState("4.4");  // 从 bridge 动态获取，失败时显示默认值
+    const [version, setVersion] = useState("4.7");  // 从 bridge 动态获取，失败时显示默认值
     const [author, setAuthor] = useState("");
 
     useEffect(() => {
@@ -1569,7 +1583,7 @@ function App() {
         <>
             <div className="header">
                 <h1>💳 财付通交易流水处理工具</h1>
-                <span className="version">v{version || "4.4"}{author ? ` · ${author}` : ""}</span>
+                <span className="version">v{version || "4.7"}{author ? ` · ${author}` : ""}</span>
             </div>
             <div className="tabs">
                 <div className={`tab ${activeTab === "batch" ? "active" : ""}`} onClick={() => setActiveTab("batch")}>

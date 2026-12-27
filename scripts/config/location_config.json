@@ -1,5 +1,5 @@
 {
-  "model": "deepseek-v4-pro",
+  "model": "deepseek-flash",
   "max_workers": 8,
   "chunk_size": 100,
   "request_timeout": 60

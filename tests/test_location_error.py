@@ -37,10 +37,17 @@ class TestLocationConfig:
             "scripts", "config", "location_config.json",
         )
         config = load_location_config(config_path=config_path)
-        assert isinstance(config["model"], str) and len(config["model"]) > 0
+        assert config["model"] == "deepseek-flash"
         assert isinstance(config["max_workers"], int) and config["max_workers"] >= 1
         assert isinstance(config["chunk_size"], int) and config["chunk_size"] >= 1
         assert isinstance(config["request_timeout"], int) and config["request_timeout"] >= 1
+
+    def test_missing_config_uses_deepseek_flash(self, temp_config_dirs):
+        """用户与内置配置均缺失时，回退默认模型应保持为 deepseek-flash。"""
+        from core.location import load_location_config
+
+        config = load_location_config()
+        assert config["model"] == "deepseek-flash"
 
     def test_config_file_custom_path(self):
         """

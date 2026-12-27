@@ -151,7 +151,7 @@ def _split_sections(lines: list[str]) -> tuple[list[str], list[str]]:
     return lines, []
 
 
-def read_tenpay_reg_infos(filepath: str) -> list[dict]:
+def read_tenpay_reg_infos(filepath: str, *, include_names: bool = False) -> list[dict]:
     """
     读取一个注册信息文件中的全部账号。
 
@@ -253,6 +253,9 @@ def read_tenpay_reg_infos(filepath: str) -> list[dict]:
             "source_file": filepath,
             "case_number": case_number,
         })
+        if include_names:
+            # 仅供原始目录改名核对，避免选择主记录时隐藏同账号的其他姓名。
+            records[-1]["source_names"] = {e["record"]["注册姓名"] for e in entries}
 
     logger.debug("读取注册信息: 文件=%s, 账号数=%d", os.path.basename(filepath), len(records))
     return records

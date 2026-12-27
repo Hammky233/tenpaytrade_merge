@@ -113,13 +113,15 @@ def main():
     mahjong_circle_stats_df = analysis.get("mahjong_circle_stats_df")
     grp_df = analysis.get("grp_df")
     grp_stats_df = analysis.get("grp_stats_df")
+    grp_group_stats_df = analysis.get("grp_group_stats_df")
 
     # 4. 输出
     write_excel(merged, args.output,
                 parking_df=parking_df, special_df=special_df,
                 mahjong_df=mahjong_df, mahjong_stats_df=mahjong_stats_df,
                 mahjong_circle_stats_df=mahjong_circle_stats_df,
-                grp_df=grp_df, grp_stats_df=grp_stats_df)
+                grp_df=grp_df, grp_stats_df=grp_stats_df,
+                grp_group_stats_df=grp_group_stats_df)
 
     elapsed = time.time() - start
 
@@ -135,7 +137,8 @@ def main():
         circle_count = len(mahjong_circle_stats_df) if mahjong_circle_stats_df is not None else 0
         print(f"  疑似麻友:   {len(mahjong_stats_df)} 人, {circle_count} 个圈子, {len(mahjong_df)} 条记录")
     if grp_stats_df is not None and len(grp_stats_df) > 0:
-        print(f"  群红包:     {len(grp_df)} 条记录, {len(grp_stats_df)} 个对手方")
+        group_count = len(grp_group_stats_df) if grp_group_stats_df is not None else 0
+        print(f"  群红包:     {len(grp_df)} 条记录, {len(grp_stats_df)} 个对手方, {group_count} 个推定群组")
     print(f"  输出文件:   {args.output}")
     print(f"  耗时:       {elapsed:.1f} 秒")
     print("=" * 60)

@@ -72,7 +72,7 @@
 - `parking.py`：停车缴费识别、车牌提取和复核标记。
 - `special_filter.py`：特殊日期、金额、备注和对手侧账户名称的可配置特殊交易筛选及旧配置兼容。
 - `mahjong.py`：疑似麻友识别，基于独立分析时段和固定圈子共同出现规则输出明细、对手方统计、圈子统计。
-- `group_red_packet.py`：群红包识别。
+- `group_red_packet.py`：群红包事件归集、推定群组编号及成员、个人和群组统计。
 - `location.py`：停车地点 AI 提取。
 - `reg_reader.py`：读取注册信息。
 - `reg_processor.py`：合并和转换注册信息。

@@ -11,6 +11,7 @@ from core.reader import read_tenpay_trades
 from core.processor import process_dataframe
 from core.merger import merge_dataframes, deduplicate
 from core.writer import write_excel
+from service.source_rename import SourceRename, TRADES
 
 logger = logging.getLogger("TenpayMerge")
 
@@ -37,7 +38,8 @@ def post_merge_analysis(merged, progress=None,
         {"parking_df": DataFrame|None, "special_df": DataFrame|None,
          "mahjong_df": DataFrame|None, "mahjong_stats_df": DataFrame|None,
          "mahjong_circle_stats_df": DataFrame|None,
-         "grp_df": DataFrame|None, "grp_stats_df": DataFrame|None}
+         "grp_df": DataFrame|None, "grp_stats_df": DataFrame|None,
+         "grp_group_stats_df": DataFrame|None}
     """
 
     def _log(msg: str):
@@ -110,23 +112,26 @@ def post_merge_analysis(merged, progress=None,
     # --- 群红包识别 ---
     grp_df = None
     grp_stats_df = None
+    grp_group_stats_df = None
     try:
         from core.group_red_packet import detect_group_red_packet_records
 
-        grp_df, grp_stats_df = detect_group_red_packet_records(merged)
+        grp_df, grp_stats_df, grp_group_stats_df = detect_group_red_packet_records(merged)
         if not grp_df.empty:
             _log(f"🧧 识别到 {len(grp_df)} 条群红包记录, "
-                 f"涉及 {len(grp_stats_df)} 个对手方")
+                 f"涉及 {len(grp_stats_df)} 个对手方、{len(grp_group_stats_df)} 个推定群组")
         else:
             _log("未识别到群红包记录")
     except Exception as e:
-        logger.warning(f"群红包识别异常: {e}", exc_info=True)
+        logger.error(f"群红包识别异常: {e}", exc_info=True)
         _log(f"⚠️ 群红包识别失败: {e}")
+        raise RuntimeError("群红包识别失败，未生成不完整的分析结果") from e
 
     return {"parking_df": parking_df, "special_df": special_df,
             "mahjong_df": mahjong_df, "mahjong_stats_df": mahjong_stats_df,
             "mahjong_circle_stats_df": mahjong_circle_stats_df,
-            "grp_df": grp_df, "grp_stats_df": grp_stats_df}
+            "grp_df": grp_df, "grp_stats_df": grp_stats_df,
+            "grp_group_stats_df": grp_group_stats_df}
 
 
 class ProgressInfo:
@@ -171,12 +176,14 @@ class TenpayPipeline:
         output_name: str = "Tenpay_merge.xlsx",
         log_dir: str | None = None,
         api_key: str | None = None,
+        rename: SourceRename | None = None,
     ):
         self.source_dir = source_dir
         self.output_dir = output_dir
         self.output_name = output_name
         self.log_dir = log_dir or output_dir
         self.api_key = api_key
+        self.rename = rename
         self.progress = ProgressInfo()
 
     def _find_txt_files(self) -> list[str]:
@@ -227,6 +234,8 @@ class TenpayPipeline:
             short = self._short_path(filepath)
 
             # 读取
+            if self.rename:
+                self.rename.track(filepath)
             df = read_tenpay_trades(filepath)
             if df is None:
                 self.progress.skipped += 1
@@ -243,6 +252,8 @@ class TenpayPipeline:
                 continue
 
             dfs.append(df)
+            if self.rename:
+                self.rename.trade_identity(filepath, df)
             self.progress.success += 1
             self.progress.add_log(f"[OK] {short} - {len(df)} 行")
             logger.info(f"✔ {short} ({len(df)} 行)")
@@ -287,6 +298,7 @@ class TenpayPipeline:
         mahjong_circle_stats_df = analysis.get("mahjong_circle_stats_df")
         grp_df = analysis.get("grp_df")
         grp_stats_df = analysis.get("grp_stats_df")
+        grp_group_stats_df = analysis.get("grp_group_stats_df")
 
         # 5. 输出
         output_path = os.path.join(self.output_dir, self.output_name)
@@ -295,7 +307,8 @@ class TenpayPipeline:
                         parking_df=parking_df, special_df=special_df,
                         mahjong_df=mahjong_df, mahjong_stats_df=mahjong_stats_df,
                         mahjong_circle_stats_df=mahjong_circle_stats_df,
-                        grp_df=grp_df, grp_stats_df=grp_stats_df)
+                        grp_df=grp_df, grp_stats_df=grp_stats_df,
+                        grp_group_stats_df=grp_group_stats_df)
         except Exception as _we:
             import traceback
             _we_detail = traceback.format_exc()
@@ -303,6 +316,8 @@ class TenpayPipeline:
             self.progress.add_log(f"❌ Excel 输出异常: {_we}")
             raise
 
+        if self.rename:
+            self.rename.written(TRADES, result_path)
         elapsed = time.time() - start_time
         self.progress.status = "done"
         self.progress.add_log(f"✅ 完成! 耗时 {elapsed:.1f} 秒")
@@ -323,6 +338,7 @@ class TenpayPipeline:
             "mahjong_circles": len(mahjong_circle_stats_df) if mahjong_circle_stats_df is not None else 0,
             "grp_rows": len(grp_df) if grp_df is not None else 0,
             "grp_people": len(grp_stats_df) if grp_stats_df is not None else 0,
+            "grp_groups": len(grp_group_stats_df) if grp_group_stats_df is not None else 0,
         }
 
         logger.info(f"管道完成: {self.progress.result}")

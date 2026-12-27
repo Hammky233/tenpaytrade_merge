@@ -30,6 +30,7 @@ from service.config_service import save_special_filter_config as _save_special_f
 from service.config_service import get_mahjong_config as _get_mahjong_config
 from service.config_service import save_mahjong_config as _save_mahjong_config
 from service.reg_service import run_reg_process
+from service.source_rename import SourceRename
 from core.merger import merge_dataframes, deduplicate
 from core.writer import write_excel
 import pandas as pd
@@ -107,7 +108,7 @@ class Api:
     def start_batch_process(self, source: str, output: str, output_name: str = "Tenpay_merge.xlsx",
                             process_reg: bool = False, timestamp: str = "",
                             enable_location: bool = False, api_key: str = "",
-                            process_mode: str = "") -> str:
+                            process_mode: str = "", rename_folders: bool = False) -> str:
         """
         启动单批次处理（后台线程），返回 "started" 或错误信息
 
@@ -120,6 +121,7 @@ class Api:
             enable_location: 是否启用 AI 地点识别
             api_key: DeepSeek API Key（仅内存保存，不持久化）
             process_mode: 清洗模式，可为 trades、trades_and_reg、reg_only
+            rename_folders: 写出成功后重命名原始数据文件夹
         """
         if self._thread and self._thread.is_alive():
             return "已有任务正在运行"
@@ -134,6 +136,9 @@ class Api:
         valid_modes = {"trades", "trades_and_reg", "reg_only"}
         if process_mode not in valid_modes:
             return "不支持的清洗模式"
+
+        rename = SourceRename(source, output) if rename_folders is True else None
+        options = {"rename": rename} if rename else {}
 
         # 时间戳已由前端拼入 output_name，此处不再重复追加。
         # timestamp 只用于注册信息输出文件名。
@@ -151,7 +156,7 @@ class Api:
                 try:
                     reg_result = run_reg_process(
                         source, output, timestamp,
-                        progress_callback=progress.add_log,
+                        progress_callback=progress.add_log, **options,
                     )
                     if not reg_result:
                         progress.status = "error"
@@ -165,6 +170,8 @@ class Api:
                         return
 
                     progress.result = self._build_reg_result(reg_result, process_mode)
+                    if rename:
+                        progress.result["rename"] = rename.apply(progress.add_log)
                     progress.status = "done"
                 except Exception as e:
                     progress.status = "error"
@@ -182,6 +189,7 @@ class Api:
             output_dir=output,
             output_name=output_name,
             api_key=api_key if enable_location else None,
+            **options,
         )
         self._progress = self._pipeline.progress
 
@@ -204,7 +212,7 @@ class Api:
                     progress.status = "running"
                     reg_result = run_reg_process(
                         source, output, timestamp,
-                        progress_callback=progress.add_log,
+                        progress_callback=progress.add_log, **options,
                     )
                     if reg_result and reg_result.get("output"):
                         progress.result.update(self._build_reg_result(reg_result, process_mode))
@@ -219,6 +227,9 @@ class Api:
                 finally:
                     # 交易结果已成功时，即使注册文件不存在也可正常结束并查看交易结果。
                     progress.status = "done"
+
+            if rename and progress.status == "done":
+                progress.result["rename"] = rename.apply(progress.add_log)
 
         self._thread = threading.Thread(target=_run, daemon=True)
         self._thread.start()
@@ -361,17 +372,26 @@ class Api:
                 mahjong_circle_stats_df = analysis.get("mahjong_circle_stats_df")
                 grp_df = analysis.get("grp_df")
                 grp_stats_df = analysis.get("grp_stats_df")
+                grp_group_stats_df = analysis.get("grp_group_stats_df")
 
                 write_excel(merged, output,
                             parking_df=parking_df, special_df=special_df,
                             mahjong_df=mahjong_df, mahjong_stats_df=mahjong_stats_df,
                             mahjong_circle_stats_df=mahjong_circle_stats_df,
-                            grp_df=grp_df, grp_stats_df=grp_stats_df)
+                            grp_df=grp_df, grp_stats_df=grp_stats_df,
+                            grp_group_stats_df=grp_group_stats_df)
 
                 progress.status = "done"
                 progress.add_log(f"✅ 合并完成!")
                 progress.add_log(f"合并前: {before} 行 → 去重后: {after} 行 (移除 {before - after} 条)")
-                progress.result = {"output": output, "rows": after, "removed": before - after}
+                progress.result = {
+                    "output": output,
+                    "rows": after,
+                    "removed": before - after,
+                    "grp_rows": len(grp_df) if grp_df is not None else 0,
+                    "grp_people": len(grp_stats_df) if grp_stats_df is not None else 0,
+                    "grp_groups": len(grp_group_stats_df) if grp_group_stats_df is not None else 0,
+                }
 
             except Exception as e:
                 import traceback

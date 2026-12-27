@@ -9,7 +9,13 @@ import tempfile
 import pandas as pd
 import pytest
 from openpyxl import load_workbook
-from core.writer import write_excel, _format_worksheet, HIDDEN_COLUMN_KEYWORDS, YELLOW_FILL
+from core.writer import (
+    GroupRedPacketOutputError,
+    HIDDEN_COLUMN_KEYWORDS,
+    YELLOW_FILL,
+    _format_worksheet,
+    write_excel,
+)
 
 
 class TestWriteExcel:
@@ -189,3 +195,48 @@ class TestWriteExcel:
             ws = wb["疑似麻友-圈子统计"]
             assert ws.max_row == 2
             wb.close()
+
+    def test_group_red_packet_sheets_written(self):
+        """群红包三张必需工作表应完整写入。"""
+        main_df = pd.DataFrame({"用户ID": ["U001"]})
+        detail_df = pd.DataFrame({"群组编号": ["G001"], "对手侧账户名称": ["张三"]})
+        personal_stats_df = pd.DataFrame({
+            "用户侧账号名称": ["用户甲"],
+            "对手方ID": ["P001"],
+            "对手侧账户名称": ["张三"],
+            "对手方收款次数": [1],
+            "对手方接收金额元累计": [10.0],
+            "涉及群组数": [1],
+            "各群领取次数": ["G001(1)"],
+        })
+        group_stats_df = pd.DataFrame({
+            "群组编号": ["G001"],
+            "群红包次数": [1],
+            "发包总金额(元)": [100.0],
+        })
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "test_group_red_packet.xlsx")
+            write_excel(
+                main_df,
+                path,
+                grp_df=detail_df,
+                grp_stats_df=personal_stats_df,
+                grp_group_stats_df=group_stats_df,
+            )
+
+            wb = load_workbook(path)
+            assert {"群红包记录", "群红包-统计", "群红包-群组统计"}.issubset(wb.sheetnames)
+            assert wb["群红包记录"].cell(row=1, column=1).value == "群组编号"
+            assert wb["群红包-群组统计"].cell(row=2, column=1).value == "G001"
+            wb.close()
+
+    def test_incomplete_group_red_packet_sheets_raise_error(self):
+        """群红包分析结果不完整时，不能伪装成完整 Excel 输出。"""
+        main_df = pd.DataFrame({"用户ID": ["U001"]})
+        detail_df = pd.DataFrame({"群组编号": ["G001"]})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "incomplete_group_red_packet.xlsx")
+            with pytest.raises(GroupRedPacketOutputError):
+                write_excel(main_df, path, grp_df=detail_df)

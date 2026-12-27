@@ -109,3 +109,68 @@ def test_custom_analysis_window_changes_result():
     assert len(custom_detail) == 4
     assert set(custom_stats["对手侧账户名称"]) == {"张三", "李四"}
     assert len(custom_circle) == 1
+
+
+def test_mixed_opponent_names_are_normalized_and_statistics_remain_consistent():
+    """数值名称可参与识别，空白名称不凑人数，统计使用规范化名称。"""
+    df = pd.DataFrame([
+        _row("2026/4/1", "20:10:00", 10001, 1000, opponent_id="ID-10001"),
+        _row("2026/4/1", "20:20:00", " 张三 ", 2000, opponent_id="ID-ZS"),
+        _row("2026/4/1", "20:30:00", None, 3000, opponent_id="ID-EMPTY"),
+        _row("2026/4/1", "20:40:00", "   ", 4000, opponent_id="ID-BLANK"),
+        _row("2026/4/2", "21:10:00", 10001, 5000, opponent_id="ID-10001"),
+        _row("2026/4/2", "21:20:00", " 张三 ", 6000, opponent_id="ID-ZS"),
+        _row("2026/4/2", "21:30:00", float("nan"), 7000, opponent_id="ID-NAN"),
+        _row("2026/4/2", "21:40:00", "\t", 8000, opponent_id="ID-TAB"),
+    ])
+    original_df = df.copy(deep=True)
+
+    detail_df, stats_df, circle_df = detect_mahjong_records(df, _base_config())
+
+    pd.testing.assert_frame_equal(df, original_df)
+    assert len(detail_df) == 4
+    assert set(detail_df["对手侧账户名称"]) == {10001, " 张三 "}
+    assert set(stats_df["对手侧账户名称"]) == {"10001", "张三"}
+    assert len(circle_df) == 1
+    assert circle_df.iloc[0]["核心对手方"] == "10001、张三"
+    assert stats_df["交易笔数"].sum() == len(detail_df)
+    assert circle_df["交易笔数"].sum() == len(detail_df)
+    assert stats_df["涉及总金额(元)"].sum() == circle_df.iloc[0]["涉及总金额(元)"] == 14000
+
+
+def test_blank_opponent_values_do_not_make_a_circle():
+    """缺失或纯空白对手方不应被当作不同成员而凑成圈子。"""
+    df = pd.DataFrame([
+        _row("2026/4/1", "20:10:00", "张三", 1000),
+        _row("2026/4/1", "20:20:00", None, 1000),
+        _row("2026/4/2", "21:10:00", "张三", 1000),
+        _row("2026/4/2", "21:20:00", "  ", 1000),
+    ])
+
+    detail_df, stats_df, circle_df = detect_mahjong_records(df, _base_config())
+
+    assert detail_df.empty
+    assert stats_df.empty
+    assert circle_df.empty
+
+
+def test_excel_dtype_str_roundtrip_normalizes_mixed_opponent_names(tmp_path):
+    """Excel 的 dtype=str 回读含空单元格时，也应得到稳定的麻友统计。"""
+    source_df = pd.DataFrame([
+        _row("2026/4/1", "20:10:00", 10001, 1000, opponent_id="ID-10001"),
+        _row("2026/4/1", "20:20:00", " 张三 ", 2000, opponent_id="ID-ZS"),
+        _row("2026/4/1", "20:30:00", None, 3000, opponent_id="ID-EMPTY"),
+        _row("2026/4/2", "21:10:00", 10001, 5000, opponent_id="ID-10001"),
+        _row("2026/4/2", "21:20:00", " 张三 ", 6000, opponent_id="ID-ZS"),
+        _row("2026/4/2", "21:30:00", None, 7000, opponent_id="ID-EMPTY"),
+    ])
+    source_path = tmp_path / "mixed-opponents.xlsx"
+    source_df.to_excel(source_path, index=False)
+    excel_df = pd.read_excel(source_path, dtype=str)
+
+    detail_df, stats_df, circle_df = detect_mahjong_records(excel_df, _base_config())
+
+    assert len(detail_df) == 4
+    assert set(stats_df["对手侧账户名称"]) == {"10001", "张三"}
+    assert len(circle_df) == 1
+    assert circle_df.iloc[0]["核心对手方"] == "10001、张三"

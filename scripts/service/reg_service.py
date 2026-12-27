@@ -15,12 +15,13 @@
 import os
 import time
 import logging
+from service.source_rename import SourceRename, REG
 
 logger = logging.getLogger("TenpayMerge")
 
 
 def run_reg_process(source: str, output: str, timestamp: str = "",
-                    progress_callback=None) -> dict | None:
+                    progress_callback=None, rename: SourceRename | None = None) -> dict | None:
     """
     执行注册信息清洗全流程。
 
@@ -70,10 +71,16 @@ def run_reg_process(source: str, output: str, timestamp: str = "",
             rel_path = filepath
 
         try:
-            file_records = read_tenpay_reg_infos(filepath)
+            if rename:
+                rename.track(filepath)
+                file_records = read_tenpay_reg_infos(filepath, include_names=True)
+            else:
+                file_records = read_tenpay_reg_infos(filepath)
             if not file_records:
                 skipped += 1
             else:
+                if rename:
+                    rename.reg_identity(filepath, file_records)
                 records.extend(file_records)
                 success += 1
         except Exception as e:
@@ -90,6 +97,8 @@ def run_reg_process(source: str, output: str, timestamp: str = "",
     reg_name = f"TenpayRegInfo_merge_{timestamp}.xlsx" if timestamp else "TenpayRegInfo_merge.xlsx"
     output_path = os.path.join(output, reg_name)
     result_path = write_reg_excel(basic_df, changes_df, output_path, person_df=person_df)
+    if rename:
+        rename.written(REG, result_path)
 
     elapsed = time.time() - t_start
 
